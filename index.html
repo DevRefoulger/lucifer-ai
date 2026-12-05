@@ -894,7 +894,7 @@ const controls = document.querySelector('.controls');
 const sendBtn = document.querySelector(".send-btn");
 
 let API_KEY = localStorage.getItem("lucifer_api_key") || "";
-let editingText = "";
+let editingIndex = -1;
 let systemPrompt = localStorage.getItem("lucifer_nature") || "";
 let isLoading = false;
 let selectedModel = "gemini-3.5-flash-lite";
@@ -946,6 +946,7 @@ function clearChat(){
     showToast("Unable to clear saved chat", "error");
     return;
   }
+  closeEdit();
   history = [];
   natureStart = 0;
   chat.innerHTML = "";
@@ -1000,18 +1001,33 @@ function sanitize(html){
 }
 
 // ===== EDIT MODAL =====
-function openEditModal(text){
-  editingText = text;
-  document.getElementById("editInput").value = text;
+function openEditModal(index){
+  if (isLoading || history[index]?.role !== "user") return;
+  editingIndex = index;
+  document.getElementById("editInput").value = history[index].text;
   document.getElementById("editModal").style.display = "flex";
 }
 function closeEdit(){
+  editingIndex = -1;
   document.getElementById("editModal").style.display = "none";
 }
 function saveEdit(){
-  const newText = document.getElementById("editInput").value;
+  if (isLoading) return;
+  const newText = document.getElementById("editInput").value.trim();
+  const index = editingIndex;
+  if (!newText || newText.length > 2000) {
+    showToast("Enter a message between 1 and 2000 characters", "warning");
+    return;
+  }
+  if (!API_KEY) {
+    showToast("Please enter your API key", "warning");
+    return;
+  }
+  if (history[index]?.role !== "user") return;
+  if (newText === history[index].text) { closeEdit(); return; }
+  if (index < history.length - 2 && !confirm("Editing this message will remove all later messages. Continue?")) return;
   closeEdit();
-  sendEdited(newText);
+  sendEdited(newText, index);
 }
 
 // ===== THEME =====
@@ -1156,7 +1172,7 @@ chat.addEventListener("click", (e)=>{
 });
 
 // ===== MESSAGE =====
-function addMessage(text,type,animate = true){
+function addMessage(text,type,animate = true, messageIndex = -1){
   const wrapper = document.createElement("div");
   wrapper.className = `msg-wrapper ${type}`;
 
@@ -1187,7 +1203,7 @@ function addMessage(text,type,animate = true){
   // Edit
   if(type==="user"){
     actions.appendChild(createIcon("edit","Edit",()=>{
-      openEditModal(text);
+      openEditModal(messageIndex);
     }));
   }
 
@@ -1247,7 +1263,7 @@ async function send(button, isRetry = false){
   sendBtn.disabled = true;
 
   if (!isRetry) {
-    addMessage(prompt, "user");
+    addMessage(prompt, "user", true, history.length);
     history.push({ role: "user", text: prompt });
     saveHistory();
   }
@@ -1335,8 +1351,15 @@ function typeText(element, text) {
 }
 
 // ===== EDIT + RETRY =====
-function sendEdited(text){
-  input.value=text;
+function sendEdited(text, index){
+  if (isLoading || history[index]?.role !== "user") return;
+  // Discard the original message and every reply/message after it.
+  history = history.slice(0, index);
+  natureStart = Math.min(natureStart, history.length);
+  saveHistory();
+  localStorage.setItem("lucifer_nature_start", String(natureStart));
+  restoreChat();
+  input.value = text;
   send();
 }
 
@@ -1375,8 +1398,8 @@ document.getElementById("editModal").addEventListener("click", (e) => {
 // ===== RESTORE CHAT =====
 function restoreChat(){
   chat.innerHTML = "";
-  history.forEach(message => {
-    addMessage(message.text, message.role === "model" ? "bot" : "user", false);
+  history.forEach((message, index) => {
+    addMessage(message.text, message.role === "model" ? "bot" : "user", false, index);
   });
   chat.scrollTop = chat.scrollHeight;
 }
