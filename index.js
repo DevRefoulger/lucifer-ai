@@ -21,11 +21,9 @@ const allowedOrigins = [
 
 // Allowed models (WHITELIST)
 const allowedModels = [
-  'gemini-2.5-flash-lite',
-  'gemini-2.5-flash',
-  'gemini-2.5-pro',
-  'gemini-3.1-flash-lite-preview',
-  'gemini-flash-latest'
+  'gemini-3.5-flash-lite',
+  'gemini-3.1-flash-lite',
+  'gemini-3.8-flash'
 ];
 
 // Rate limiting (simple memory-based)
@@ -136,7 +134,7 @@ app.post('/request', async (req, res) => {
     // Validate model
     if (!allowedModels.includes(model)) {
       console.warn("Invalid model. Using default model.");
-      model = 'gemini-2.5-flash-lite';
+      model = 'gemini-3.5-flash-lite';
     }
 
     if (!apiKey || typeof apiKey !== "string") {

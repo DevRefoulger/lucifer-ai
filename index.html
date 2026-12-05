@@ -777,13 +777,11 @@ pre code {
 
     <div class="controls">
       <div class="custom-select">
-        <div class="select-btn" onclick="toggleDropdown()">2.5 flash-lite</div>
+        <div class="select-btn" onclick="toggleDropdown()">3.5 Flash-Lite</div>
         <div class="options" id="options">
-          <div onclick="selectModel('gemini-3.1-flash-lite-preview','3.1 flash-lite-preview')">3.1 flash-lite-preview</div>
-          <div onclick="selectModel('gemini-3.1-flash-live-preview','3.1 flash-live-preview')">3.1 flash-live-preview</div>
-          <div onclick="selectModel('gemini-2.5-pro','2.5 pro')">2.5 pro</div>
-          <div onclick="selectModel('gemini-2.5-flash','2.5 flash')">2.5 flash</div>
-          <div onclick="selectModel('gemini-2.5-flash-lite','2.5 flash-lite')">2.5 flash-lite</div>
+          <div onclick="selectModel('gemini-3.5-flash-lite','3.5 Flash-Lite')">3.5 Flash-Lite</div>
+          <div onclick="selectModel('gemini-3.1-flash-lite','3.1 Flash-Lite')">3.1 Flash-Lite</div>
+          <div onclick="selectModel('gemini-3.8-flash','3.8 Flash')">3.8 Flash</div>
         </div>
       </div>
 
@@ -799,7 +797,7 @@ pre code {
         <span class="material-symbols-rounded">delete_sweep</span>
       </button>
 
-      <button onclick="toggleTheme(this.children)" class="icon-circle" title="Change Theme">
+      <button onclick="toggleTheme(this.firstElementChild)" class="icon-circle" title="Change Theme">
         <span class="material-symbols-rounded">dark_mode</span>
       </button>
       
@@ -833,7 +831,7 @@ pre code {
     </div>
 
     <div class="modal-body">
-      <textarea id="natureInput" placeholder="Define system behavior..."></textarea>
+      <textarea id="natureInput" maxlength="4000" placeholder="Define system behavior... (empty = default Lucifer)"></textarea>
     </div>
 
     <div class="modal-footer">
@@ -899,7 +897,7 @@ let API_KEY = localStorage.getItem("lucifer_api_key") || "";
 let editingText = "";
 let systemPrompt = localStorage.getItem("lucifer_nature") || "";
 let isLoading = false;
-let selectedModel = "gemini-2.5-flash-lite";
+let selectedModel = "gemini-3.5-flash-lite";
 let history = []; // conversation memory
 try {
   const saved = JSON.parse(localStorage.getItem("lucifer_history") || "[]");
@@ -908,6 +906,16 @@ try {
   }
 } catch (err) {
   console.error("Failed to restore chat:", err);
+}
+
+// ===== NATURE CONTEXT =====
+// Keep saved chat visible, but begin a fresh model context after a personality change.
+let natureStart = Number(localStorage.getItem("lucifer_nature_start"));
+if (!Number.isSafeInteger(natureStart) || natureStart < 0 || natureStart > history.length) {
+  natureStart = history.length;
+}
+if (localStorage.getItem("lucifer_nature_start") === null && systemPrompt) {
+  natureStart = history.length;
 }
 
 // ===== CHAT STORAGE =====
@@ -933,11 +941,13 @@ function clearChat(){
   if (!confirm("Clear the entire conversation?")) return;
   try {
     localStorage.removeItem("lucifer_history");
+    localStorage.removeItem("lucifer_nature_start");
   } catch (err) {
     showToast("Unable to clear saved chat", "error");
     return;
   }
   history = [];
+  natureStart = 0;
   chat.innerHTML = "";
   showToast("Chat cleared successfully", "success");
 }
@@ -1049,10 +1059,23 @@ function closeNature(){
   document.getElementById("natureModal").style.display="none"; 
 }
 function saveNature(){
-  systemPrompt = document.getElementById("natureInput").value.trim();
-  localStorage.setItem("lucifer_nature", systemPrompt);
+  if (isLoading) {
+    showToast("Finish the current response first", "warning");
+    return;
+  }
+  const nextNature = document.getElementById("natureInput").value.trim();
+  if (nextNature.length > 4000) {
+    showToast("Personality exceeds 4000 characters", "warning");
+    return;
+  }
+  if (nextNature !== systemPrompt) {
+    natureStart = history.length;
+    systemPrompt = nextNature;
+    localStorage.setItem("lucifer_nature", systemPrompt);
+    localStorage.setItem("lucifer_nature_start", String(natureStart));
+  }
   closeNature();
-  showToast("System prompt updated", "success");
+  showToast(systemPrompt ? "Custom personality active" : "Default Lucifer personality active", "success");
 }
 document.getElementById("natureModal").addEventListener("click", (e) => {
   if (e.target.id === "natureModal") closeNature();
@@ -1248,8 +1271,8 @@ async function send(button, isRetry = false){
         model:selectedModel,
         apiKey: API_KEY,
         prompt,
-        history,
-        system:systemPrompt
+        history: history.slice(natureStart).slice(-20).map(m => ({ role: m.role, text: m.text.slice(0, 2000) })),
+        system: systemPrompt
       })
     });
 
@@ -1259,7 +1282,8 @@ async function send(button, isRetry = false){
 
     // 409 : Too Many Requests
     if(res.status===429){
-      addMessage("Limit reached","bot"); 
+      const errData = await res.json().catch(() => ({}));
+      addMessage(errData.error || "API rate limit reached", "bot"); 
       return;
     }
 
