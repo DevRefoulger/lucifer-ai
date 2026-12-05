@@ -795,6 +795,10 @@ pre code {
         <span class="material-symbols-rounded">key</span>
       </button>
       
+      <button onclick="clearChat()" class="icon-circle" title="Clear Chat" aria-label="Clear Chat">
+        <span class="material-symbols-rounded">delete_sweep</span>
+      </button>
+
       <button onclick="toggleTheme(this.children)" class="icon-circle" title="Change Theme">
         <span class="material-symbols-rounded">dark_mode</span>
       </button>
@@ -893,10 +897,50 @@ const sendBtn = document.querySelector(".send-btn");
 
 let API_KEY = localStorage.getItem("lucifer_api_key") || "";
 let editingText = "";
-let systemPrompt = "";
+let systemPrompt = localStorage.getItem("lucifer_nature") || "";
 let isLoading = false;
 let selectedModel = "gemini-2.5-flash-lite";
 let history = []; // conversation memory
+try {
+  const saved = JSON.parse(localStorage.getItem("lucifer_history") || "[]");
+  if (Array.isArray(saved)) {
+    history = saved.filter(m => m && ["user", "model"].includes(m.role) && typeof m.text === "string");
+  }
+} catch (err) {
+  console.error("Failed to restore chat:", err);
+}
+
+// ===== CHAT STORAGE =====
+function saveHistory(){
+  try {
+    localStorage.setItem("lucifer_history", JSON.stringify(history));
+  } catch (err) {
+    console.error("Failed to save chat:", err);
+    showToast("Unable to save chat", "warning");
+  }
+}
+
+// ===== CLEAR CHAT =====
+function clearChat(){
+  if (isLoading) {
+    showToast("A response is already being generated", "warning");
+    return;
+  }
+  if (!chat.children.length && !history.length) {
+    showToast("Chat is already empty", "info");
+    return;
+  }
+  if (!confirm("Clear the entire conversation?")) return;
+  try {
+    localStorage.removeItem("lucifer_history");
+  } catch (err) {
+    showToast("Unable to clear saved chat", "error");
+    return;
+  }
+  history = [];
+  chat.innerHTML = "";
+  showToast("Chat cleared successfully", "success");
+}
 
 // ===== TOAST NOTIFICATIONS =====
 function showToast(message, type = "info", duration = 3000) {
@@ -998,6 +1042,7 @@ document.addEventListener("click", (e) => {
 
 // ===== SYSTEM PROMPT =====
 function openNature(){ 
+  document.getElementById("natureInput").value = systemPrompt;
   document.getElementById("natureModal").style.display="flex"; 
 }
 function closeNature(){ 
@@ -1005,6 +1050,7 @@ function closeNature(){
 }
 function saveNature(){
   systemPrompt = document.getElementById("natureInput").value.trim();
+  localStorage.setItem("lucifer_nature", systemPrompt);
   closeNature();
   showToast("System prompt updated", "success");
 }
@@ -1087,7 +1133,7 @@ chat.addEventListener("click", (e)=>{
 });
 
 // ===== MESSAGE =====
-function addMessage(text,type){
+function addMessage(text,type,animate = true){
   const wrapper = document.createElement("div");
   wrapper.className = `msg-wrapper ${type}`;
 
@@ -1096,7 +1142,7 @@ function addMessage(text,type){
 
   const content=document.createElement("div");
 
-  if(type === "bot" && !text.includes("```")){
+  if(type === "bot" && animate && !text.includes("```")){
     typeText(content, text);
   } else {
     content.innerHTML = formatText(text);
@@ -1127,8 +1173,11 @@ function addMessage(text,type){
       actions.appendChild(createIcon("refresh","Retry",()=>{
           if (isLoading) return;
 
-          const userMsgs = [...document.querySelectorAll(".msg-wrapper.user .msg")];
-          const lastUser = userMsgs[userMsgs.length - 1]?.innerText;
+          if (wrapper !== chat.lastElementChild || history.at(-1)?.role !== "model" || history.at(-1)?.text !== text) {
+              showToast("Only the latest AI response can be retried", "info");
+              return;
+          }
+          const lastUser = history.at(-2)?.role === "user" ? history.at(-2).text : "";
 
           if (!lastUser) return;
 
@@ -1177,6 +1226,7 @@ async function send(button, isRetry = false){
   if (!isRetry) {
     addMessage(prompt, "user");
     history.push({ role: "user", text: prompt });
+    saveHistory();
   }
   input.value="";
   input.style.height="auto";
@@ -1229,6 +1279,7 @@ async function send(button, isRetry = false){
     const data = await res.json();
     const reply = data.reply || "No response";
     history.push({ role: "model", text: reply });
+    saveHistory();
     addMessage(reply, "bot");
  
   }catch(err){
@@ -1249,7 +1300,7 @@ function typeText(element, text) {
   let i = 0;
 
   function step() {
-    if (i <= text.length) {
+    if (i <= text.length && (i === 0 || element.isConnected)) {
       element.innerHTML = formatText(text.slice(0, i));
       chat.scrollTop = chat.scrollHeight;
       i++;
@@ -1271,6 +1322,7 @@ function sendRetry(prompt){
     // Remove the previous AI response from history
     if (history.at(-1)?.role === "model") {
         history.pop();
+        saveHistory();
     }
 
     input.value = prompt;
@@ -1295,6 +1347,17 @@ input.addEventListener("input", () => {
 document.getElementById("editModal").addEventListener("click", (e) => {
   if (e.target.id === "editModal") closeEdit();
 });
+
+// ===== RESTORE CHAT =====
+function restoreChat(){
+  chat.innerHTML = "";
+  history.forEach(message => {
+    addMessage(message.text, message.role === "model" ? "bot" : "user", false);
+  });
+  chat.scrollTop = chat.scrollHeight;
+}
+
+restoreChat();
 
 </script>
 
